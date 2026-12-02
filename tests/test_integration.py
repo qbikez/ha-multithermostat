@@ -228,7 +228,11 @@ async def test_select_options_refresh_on_label_change(hass):
     entry = await _setup_thermostat(hass)
     select_primary = _entity_id(hass, "select", f"{entry.entry_id}_primary")
 
-    assert hass.states.get(select_primary).attributes["options"] == ["none", first]
+    median = _entity_id(hass, "sensor", f"{entry.entry_id}_median_temperature")
+    assert hass.states.get(select_primary).attributes["options"] == [
+        "none",
+        *sorted([first, median]),
+    ]
     await hass.services.async_call(
         "select", "select_option", {"entity_id": select_primary, "option": first}, blocking=True
     )
@@ -240,17 +244,115 @@ async def test_select_options_refresh_on_label_change(hass):
     await hass.async_block_till_done()
     assert hass.states.get(select_primary).attributes["options"] == [
         "none",
-        first,
-        unlabelled.entity_id,
+        *sorted([first, unlabelled.entity_id, median]),
     ]
 
     er.async_get(hass).async_update_entity(first, labels=set())
     await hass.async_block_till_done()
     assert hass.states.get(select_primary).attributes["options"] == [
         "none",
-        unlabelled.entity_id,
+        *sorted([unlabelled.entity_id, median]),
     ]
     assert hass.states.get(select_primary).state == "none"
+
+
+async def _pick(hass, entry, slot, option):
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": _entity_id(hass, "select", f"{entry.entry_id}_{slot}"), "option": option},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def test_effective_and_median_sensors_follow_the_chain(hass):
+    """Effective reports the chain's value and source; median covers the sensors outside it."""
+    label = lr.async_get(hass).async_create("Heating")
+    primary = _labelled_sensor(hass, "p", label.label_id, "21")
+    others = [
+        _labelled_sensor(hass, "a", label.label_id, "18"),
+        _labelled_sensor(hass, "b", label.label_id, "20"),
+    ]
+    hass.states.async_set(HEATER, "off")
+    entry = await _setup_thermostat(hass)
+    effective = _entity_id(hass, "sensor", f"{entry.entry_id}_effective_temperature")
+    median = _entity_id(hass, "sensor", f"{entry.entry_id}_median_temperature")
+    await _pick(hass, entry, "primary", primary)
+
+    state = hass.states.get(effective)
+    assert float(state.state) == 21
+    assert state.attributes["source_step"] == "primary"
+    assert state.attributes["active_sensor"] == primary
+    assert state.attributes["sensors_used"] == [primary]
+    assert float(hass.states.get(median).state) == 19
+
+    hass.states.async_set(primary, "unavailable", TEMPERATURE)
+    await hass.async_block_till_done()
+    state = hass.states.get(effective)
+    assert float(state.state) == 19
+    assert state.attributes["source_step"] == "median"
+    assert state.attributes["active_sensor"] == median
+    assert state.attributes["sensors_used"] == sorted(others)
+
+    for sensor in others:
+        hass.states.async_set(sensor, "unavailable", TEMPERATURE)
+    await hass.async_block_till_done()
+    state = hass.states.get(effective)
+    assert state.state == "unknown"
+    assert state.attributes["source_step"] == "failsafe"
+    assert state.attributes["active_sensor"] is None
+    assert hass.states.get(median).state == "unknown"
+
+
+async def test_labelled_own_sensors_do_not_feed_back(hass):
+    """Labelled integration sensors: effective is not offered, median never counts itself."""
+    label = lr.async_get(hass).async_create("Heating")
+    first = _labelled_sensor(hass, "a", label.label_id, "18")
+    second = _labelled_sensor(hass, "b", label.label_id, "20")
+    hass.states.async_set(HEATER, "off")
+    entry = await _setup_thermostat(hass)
+    effective = _entity_id(hass, "sensor", f"{entry.entry_id}_effective_temperature")
+    median = _entity_id(hass, "sensor", f"{entry.entry_id}_median_temperature")
+    for own in (effective, median):
+        er.async_get(hass).async_update_entity(own, labels={label.label_id})
+    await hass.async_block_till_done()
+
+    select_primary = _entity_id(hass, "select", f"{entry.entry_id}_primary")
+    assert hass.states.get(select_primary).attributes["options"] == [
+        "none",
+        *sorted([first, second, median]),
+    ]
+    assert candidate_entity_ids(hass, "Heating") == frozenset({first, second})
+
+    await _pick(hass, entry, "primary", median)
+    assert hass.states.get(select_primary).state == median
+    state = hass.states.get(effective)
+    assert state.attributes["source_step"] == "primary"
+    assert state.attributes["active_sensor"] == median
+    assert state.attributes["sensors_used"] == [first, second]
+    assert float(state.state) == 19
+    assert float(hass.states.get(median).state) == 19
+
+    hass.states.async_set(first, "24", TEMPERATURE)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(median).state) == 22
+    assert float(hass.states.get(effective).state) == 22
+
+
+async def test_median_pick_is_offered_without_label_and_restored(hass):
+    """The median sensor needs no label, and a saved pick of it survives a reload."""
+    lr.async_get(hass).async_create("Heating")
+    hass.states.async_set(HEATER, "off")
+    entry = await _setup_thermostat(hass)
+    median = _entity_id(hass, "sensor", f"{entry.entry_id}_median_temperature")
+    select_primary = _entity_id(hass, "select", f"{entry.entry_id}_primary")
+    assert hass.states.get(select_primary).attributes["options"] == ["none", median]
+
+    await _pick(hass, entry, "primary", median)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(select_primary).state == median
 
 
 async def test_config_flow_validates_sensor_label(hass):

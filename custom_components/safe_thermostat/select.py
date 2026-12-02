@@ -64,6 +64,7 @@ class SensorChoiceSelect(SelectEntity, RestoreEntity):
         """Initialize the select."""
         self._attr_name = f"{thermostat_name} {SLOT_TITLES[slot]}"
         self._attr_unique_id = f"{entry_id}_{slot}"
+        self._entry_id = entry_id
         self._attr_options = [NONE_OPTION]
         self._slot = slot
         self._label = label
@@ -77,7 +78,9 @@ class SensorChoiceSelect(SelectEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the last pick and track label changes."""
         await super().async_added_to_hass()
-        self._apply_candidates(candidate_entity_ids(self.hass, self._label))
+        self._apply_candidates(
+            candidate_entity_ids(self.hass, self._label, self._entry_id)
+        )
 
         if (last_state := await self.async_get_last_state()) is not None and (
             last_state.state in self._attr_options and last_state.state != NONE_OPTION
@@ -85,7 +88,9 @@ class SensorChoiceSelect(SelectEntity, RestoreEntity):
             self._choices.async_set(self._slot, last_state.state)
 
         self.async_on_remove(
-            async_track_candidates(self.hass, self._label, self._async_candidates_changed)
+            async_track_candidates(
+                self.hass, self._label, self._async_candidates_changed, self._entry_id
+            )
         )
         self.async_on_remove(
             self._choices.async_add_listener(self._async_choice_changed)
