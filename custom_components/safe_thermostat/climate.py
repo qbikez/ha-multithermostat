@@ -49,6 +49,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ConditionError
 from homeassistant.helpers import condition, config_validation as cv
 from homeassistant.helpers.device import async_entity_id_to_device
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -91,6 +92,8 @@ from .sensor_source import (
     SensorChoices,
     async_track_candidates,
     candidate_entity_ids,
+    chain_signal,
+    median_entity_id,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -525,8 +528,10 @@ class SafeThermostat(ClimateEntity, RestoreEntity):
         )
 
     def _chosen_entity_ids(self) -> set[str]:
-        """Return the entity ids picked for the chain."""
-        return {eid for slot in SLOTS if (eid := self._choices.get(slot))}
+        """Return the picked entity ids whose states the chain reads."""
+        picked = {eid for slot in SLOTS if (eid := self._choices.get(slot))}
+        # The chain computes the median itself. Listening to its sensor would loop.
+        return picked - {median_entity_id(self.hass, self.unique_id)}
 
     @callback
     def _async_subscribe_sensors(self) -> None:
@@ -582,7 +587,16 @@ class SafeThermostat(ClimateEntity, RestoreEntity):
                     entity_id, state.state, state.last_reported
                 )
 
-        self._chain_result = self._chain.evaluate(now, readings, self._candidates)
+        self._chain_result = self._chain.evaluate(
+            now,
+            readings,
+            self._candidates,
+            median_entity_id(self.hass, self.unique_id),
+        )
+        if self.unique_id is not None:
+            async_dispatcher_send(
+                self.hass, chain_signal(self.unique_id), self._chain_result
+            )
         if self._chain_result.temperature is None:
             await self._async_failsafe(now)
         else:
@@ -601,7 +615,8 @@ class SafeThermostat(ClimateEntity, RestoreEntity):
             )
         # Hysteresis control must not run on a stale temperature.
         self._cur_temp = None
-        if self._hvac_mode == HVACMode.OFF:
+        # An unset mode (still starting up) must not drive the relay either.
+        if not self._hvac_mode or self._hvac_mode == HVACMode.OFF:
             return
         relay_on = self._failsafe.relay_on(now - self._failsafe_since)
         if relay_on != bool(self._is_device_active):

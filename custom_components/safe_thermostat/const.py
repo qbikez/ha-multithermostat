@@ -15,7 +15,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "safe_thermostat"
 
-PLATFORMS = [Platform.CLIMATE, Platform.SELECT]
+PLATFORMS = [Platform.CLIMATE, Platform.SELECT, Platform.SENSOR]
 
 CONF_AC_MODE = "ac_mode"
 CONF_COLD_TOLERANCE = "cold_tolerance"

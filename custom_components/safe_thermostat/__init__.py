@@ -4,6 +4,7 @@
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device import async_entity_id_to_device_id
 from homeassistant.helpers.helper_integration import (
@@ -46,7 +47,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Sensors first: the selects offer the median sensor, and the sensors must be
+    # listening before the thermostat publishes its first result.
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    await hass.config_entries.async_forward_entry_setups(
+        entry, [p for p in PLATFORMS if p != Platform.SENSOR]
+    )
     return True
 
 

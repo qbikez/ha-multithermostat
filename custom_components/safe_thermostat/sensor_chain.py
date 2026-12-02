@@ -30,6 +30,8 @@ class ChainResult:
     step: str  # "primary", "fallback_1", "fallback_2", "median" or "failsafe"
     sensors_used: tuple[str, ...]
     warnings: tuple[str, ...]
+    median: float | None = None  # median of the healthy candidates outside the chain
+    active_sensor: str | None = None  # entity supplying the temperature
 
 
 def _healthy_value(reading: SensorReading | None, now: datetime, timeout: timedelta) -> float | None:
@@ -53,6 +55,9 @@ class SensorChain:
     ``median`` are the other healthy entities in the candidate set that are not
     in the chain; the median of their values is used (average of the two middle
     values when even). With none, the ``failsafe`` step applies.
+
+    A chain entry equal to ``median_id`` stands for that same median. It is
+    computed here, never read from ``readings``, and never one of its own inputs.
 
     Health of a reading at ``now``: not None, not "unavailable"/"unknown"/"",
     a finite float, and ``now - last_reported <= timeout``. The entity must
@@ -104,14 +109,27 @@ class SensorChain:
         now: datetime,
         readings: Mapping[str, SensorReading],
         candidates: Collection[str],
+        median_id: str | None = None,
     ) -> ChainResult:
         warnings: list[str] = []
         info: dict[str, tuple[str, ...]] = {}
         values: dict[str, float] = {}
 
+        chain_ids = {eid for _, eid in self._chain}
+        others: dict[str, float] = {}
+        for eid in candidates:
+            if eid in chain_ids or eid == median_id:
+                continue
+            value = _healthy_value(readings.get(eid), now, self._timeout)
+            if value is not None:
+                others[eid] = value
+        median = statistics.median(others.values()) if others else None
+
         for slot, eid in self._chain:
             info[slot] = (eid,)
-            if eid not in candidates:
+            if eid == median_id:
+                value = median
+            elif eid not in candidates:
                 warnings.append(f"{slot} sensor {eid} is not in the label set")
                 value = None
             else:
@@ -122,18 +140,10 @@ class SensorChain:
                 self._healthy_since.setdefault(eid, now)
                 values[slot] = value
 
-        chain_ids = {eid for _, eid in self._chain}
-        others: dict[str, float] = {}
-        for eid in candidates:
-            if eid in chain_ids:
-                continue
-            value = _healthy_value(readings.get(eid), now, self._timeout)
-            if value is not None:
-                others[eid] = value
-        if others:
+        if median is not None:
             self._median_since = self._median_since or now
             info[MEDIAN] = tuple(sorted(others))
-            values[MEDIAN] = statistics.median(others.values())
+            values[MEDIAN] = median
         else:
             self._median_since = None
 
@@ -165,8 +175,14 @@ class SensorChain:
 
         if pick == FAILSAFE:
             warnings.append("no healthy sensor in label set; failsafe active")
-            return ChainResult(None, FAILSAFE, (), tuple(warnings))
+            return ChainResult(None, FAILSAFE, (), tuple(warnings), median)
         if pick != "primary":
             reason = f"primary {self._primary} unhealthy" if self._primary else "no primary configured"
             warnings.append(f"using {pick}: {reason}")
-        return ChainResult(values[pick], pick, info[pick], tuple(warnings))
+        used = info[pick]
+        active_sensor = median_id if pick == MEDIAN else used[0]
+        if median_id is not None and used == (median_id,):
+            used = tuple(sorted(others))  # report the real sensors behind the median
+        return ChainResult(
+            values[pick], pick, used, tuple(warnings), median, active_sensor
+        )

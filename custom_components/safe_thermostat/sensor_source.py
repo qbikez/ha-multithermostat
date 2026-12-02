@@ -2,8 +2,10 @@
 """Temperature sensor candidates and primary/fallback choices for a safe thermostat.
 
 Candidates are the sensor entities that carry the configured entity registry
-label. The primary and fallback choices are picked per thermostat through the
-select entities and shared with the thermostat through ``SensorChoices``.
+label, except those created by this integration. The primary and fallback
+choices are picked per thermostat through the select entities and shared with
+the thermostat through ``SensorChoices``. A thermostat's own median sensor can
+be picked too, with or without the label.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
+
+from .const import DOMAIN
 
 SLOTS: Final = ("primary", "fallback_1", "fallback_2")
 NONE_OPTION: Final = "none"
@@ -48,18 +52,45 @@ def _is_temperature(hass: HomeAssistant, entry: er.RegistryEntry) -> bool:
     )
 
 
-def candidate_entity_ids(hass: HomeAssistant, label: str) -> frozenset[str]:
-    """Return the temperature sensors carrying the label (matched by name or id)."""
+def median_unique_id(entry_id: str) -> str:
+    """Return the unique id of a thermostat's median sensor."""
+    return f"{entry_id}_median_temperature"
+
+
+def chain_signal(entry_id: str) -> str:
+    """Return the dispatcher signal carrying a thermostat's chain results."""
+    return f"{DOMAIN}_{entry_id}_chain_result"
+
+
+def median_entity_id(hass: HomeAssistant, entry_id: str | None) -> str | None:
+    """Return the entity id of a thermostat's median sensor, if registered."""
+    if entry_id is None:
+        return None
+    return er.async_get(hass).async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, median_unique_id(entry_id)
+    )
+
+
+def candidate_entity_ids(
+    hass: HomeAssistant, label: str, median_of: str | None = None
+) -> frozenset[str]:
+    """Return the temperature sensors carrying the label (matched by name or id).
+
+    Sensors of this integration are excluded, so none can feed back into itself.
+    ``median_of`` adds the median sensor of that config entry as a pickable choice.
+    """
     label_id = _label_id(hass, label)
-    if label_id is None:
-        return frozenset()
-    return frozenset(
+    labelled = frozenset(
         entry.entity_id
         for entry in er.async_get(hass).entities.values()
         if label_id in entry.labels
         and entry.domain == SENSOR_DOMAIN
+        and entry.platform != DOMAIN
         and _is_temperature(hass, entry)
     )
+    if median := median_entity_id(hass, median_of):
+        return labelled | {median}
+    return labelled
 
 
 @callback
@@ -67,18 +98,19 @@ def async_track_candidates(
     hass: HomeAssistant,
     label: str,
     action: Callable[[frozenset[str]], None],
+    median_of: str | None = None,
 ) -> CALLBACK_TYPE:
     """Call ``action`` with the new candidate set whenever it changes.
 
     Reacts to entity registry and label registry changes. Changes of the
     temperature state itself are not tracked here.
     """
-    current = candidate_entity_ids(hass, label)
+    current = candidate_entity_ids(hass, label, median_of)
 
     @callback
     def _refresh(_event: Event | None = None) -> None:
         nonlocal current
-        new = candidate_entity_ids(hass, label)
+        new = candidate_entity_ids(hass, label, median_of)
         if new != current:
             current = new
             action(new)

@@ -66,6 +66,22 @@ def test_median_average_of_two_middle_values():
     assert (res.step, res.temperature) == ("median", 15.0)
 
 
+def test_median_picked_in_chain_is_computed_without_itself():
+    c = chain(primary="M", fallback_1=None, fallback_2=None)
+    readings = fresh(T0, M="99", O1="10", O2="20")  # a reading of M must be ignored
+    res = c.evaluate(T0, readings, {"M", "O1", "O2"}, median_id="M")
+    assert (res.step, res.temperature, res.median) == ("primary", 15.0, 15.0)
+    assert (res.active_sensor, res.sensors_used) == ("M", ("O1", "O2"))
+    assert res.warnings == ()
+
+
+def test_median_picked_in_chain_is_unusable_without_other_sensors():
+    c = chain(primary="M", fallback_1=None, fallback_2=None)
+    res = c.evaluate(T0, fresh(T0, M="99"), set(), median_id="M")
+    assert (res.step, res.temperature, res.median) == ("failsafe", None, None)
+    assert res.active_sensor is None
+
+
 def test_median_ignores_unhealthy_and_non_candidate_others():
     c = chain()
     readings = fresh(T0, P="unavailable", F1="unavailable", F2="unavailable", O1="10", O2="20", O3="99")
