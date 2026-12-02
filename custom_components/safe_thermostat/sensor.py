@@ -1,4 +1,4 @@
-"""Effective and median temperature sensors of a safe thermostat."""
+"""Temperature and active thermometer sensors of a safe thermostat."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the temperature sensors of a config entry."""
+    """Set up the sensors of a config entry."""
     name: str = config_entry.options[CONF_NAME]
     entry_id = config_entry.entry_id
     async_add_entities(
@@ -35,16 +35,19 @@ async def async_setup_entry(
             MedianTemperatureSensor(
                 f"{name} Median temperature", median_unique_id(entry_id), entry_id
             ),
+            ActiveThermometerSensor(
+                f"{name} Active thermometer",
+                f"{entry_id}_active_thermometer",
+                entry_id,
+            ),
         ]
     )
 
 
 class _ChainSensor(SensorEntity):
-    """Temperature published by a thermostat after each chain evaluation."""
+    """Sensor fed by a thermostat after each chain evaluation."""
 
     _attr_should_poll = False
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, name: str, unique_id: str, entry_id: str) -> None:
         """Initialize the sensor."""
@@ -61,11 +64,6 @@ class _ChainSensor(SensorEntity):
             )
         )
 
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit the thermostat works in."""
-        return self.hass.config.units.temperature_unit
-
     @callback
     def _async_chain_result(self, result: ChainResult) -> None:
         """Publish a new chain result."""
@@ -77,7 +75,19 @@ class _ChainSensor(SensorEntity):
         raise NotImplementedError
 
 
-class EffectiveTemperatureSensor(_ChainSensor):
+class _TemperatureSensor(_ChainSensor):
+    """Chain sensor reporting a temperature."""
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """Return the unit the thermostat works in."""
+        return self.hass.config.units.temperature_unit
+
+
+class EffectiveTemperatureSensor(_TemperatureSensor):
     """The temperature the thermostat is controlling on, and where it came from."""
 
     def _apply(self, result: ChainResult) -> None:
@@ -91,9 +101,17 @@ class EffectiveTemperatureSensor(_ChainSensor):
         }
 
 
-class MedianTemperatureSensor(_ChainSensor):
+class MedianTemperatureSensor(_TemperatureSensor):
     """Median of the healthy labelled sensors that are not picked in the chain."""
 
     def _apply(self, result: ChainResult) -> None:
         """Take over the median; unknown when no sensor contributes."""
         self._attr_native_value = result.median
+
+
+class ActiveThermometerSensor(_ChainSensor):
+    """Entity id of the thermometer the thermostat is currently using."""
+
+    def _apply(self, result: ChainResult) -> None:
+        """Take over the active thermometer; unknown during failsafe."""
+        self._attr_native_value = result.active_sensor

@@ -278,8 +278,10 @@ async def test_effective_and_median_sensors_follow_the_chain(hass):
     entry = await _setup_thermostat(hass)
     effective = _entity_id(hass, "sensor", f"{entry.entry_id}_effective_temperature")
     median = _entity_id(hass, "sensor", f"{entry.entry_id}_median_temperature")
+    active = _entity_id(hass, "sensor", f"{entry.entry_id}_active_thermometer")
     await _pick(hass, entry, "primary", primary)
 
+    assert hass.states.get(active).state == primary
     state = hass.states.get(effective)
     assert float(state.state) == 21
     assert state.attributes["source_step"] == "primary"
@@ -294,6 +296,7 @@ async def test_effective_and_median_sensors_follow_the_chain(hass):
     assert state.attributes["source_step"] == "median"
     assert state.attributes["active_sensor"] == median
     assert state.attributes["sensors_used"] == sorted(others)
+    assert hass.states.get(active).state == median
 
     for sensor in others:
         hass.states.async_set(sensor, "unavailable", TEMPERATURE)
@@ -303,6 +306,7 @@ async def test_effective_and_median_sensors_follow_the_chain(hass):
     assert state.attributes["source_step"] == "failsafe"
     assert state.attributes["active_sensor"] is None
     assert hass.states.get(median).state == "unknown"
+    assert hass.states.get(active).state == "unknown"
 
 
 async def test_labelled_own_sensors_do_not_feed_back(hass):

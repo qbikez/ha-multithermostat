@@ -50,7 +50,7 @@ sensors.
 
 ## Sensor entities
 
-Each thermostat creates two sensors.
+Each thermostat creates three sensors.
 
 **Effective temperature** is the value the thermostat is controlling on. It is
 `unknown` during failsafe.
@@ -64,6 +64,10 @@ Each thermostat creates two sensors.
 
 **Median temperature** is the median of the healthy labelled sensors that are
 not picked as primary or fallback.
+
+**Active thermometer** is the entity id of the thermometer the thermostat is
+currently using: a picked sensor, or the median sensor when the median supplies
+the value. It is `unknown` during failsafe.
 
 The median sensor can be picked as primary or fallback, with or without the
 label. It never counts itself, and sensors picked in the other slots are left
