@@ -601,7 +601,8 @@ class SafeThermostat(ClimateEntity, RestoreEntity):
             )
         # Hysteresis control must not run on a stale temperature.
         self._cur_temp = None
-        if self._hvac_mode == HVACMode.OFF:
+        # An unset mode (still starting up) must not drive the relay either.
+        if not self._hvac_mode or self._hvac_mode == HVACMode.OFF:
             return
         relay_on = self._failsafe.relay_on(now - self._failsafe_since)
         if relay_on != bool(self._is_device_active):

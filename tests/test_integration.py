@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from homeassistant.components.climate import HVACMode
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -26,6 +27,12 @@ HEATER = "switch.heater"
 TEMPERATURE = {"device_class": "temperature", "unit_of_measurement": "°C"}
 TWO_HOURS = {"hours": 2, "minutes": 0, "seconds": 0}
 FIVE_MINUTES = {"hours": 0, "minutes": 5, "seconds": 0}
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    """Load custom integrations from custom_components/ for these tests only."""
+    yield
 
 
 def _options(**overrides):
